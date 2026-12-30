@@ -39,6 +39,19 @@ router bgp 65000
 route-map DENY deny 10
 ```
 
+## Mac bez Xcode i konta Apple Developer
+
+```
+cd Sources/WireGuardKitGo
+go build -o wg-evpn ./evpn/wg-evpn
+sudo ./wg-evpn plik.conf
+```
+
+Działa do Ctrl-C, potem znika razem z adresami i trasami. `sudo wg show` pokazuje,
+do którego hosta należy teraz adres maszyny. `PublicKey` musi być pierwszym polem
+w `[Peer]`, `DNS` jest pomijany, a zakres nie może obejmować adresu `Endpoint`
+(więc `0.0.0.0/0` odpada).
+
 ## Aktualizacja z oryginału
 
 ```
