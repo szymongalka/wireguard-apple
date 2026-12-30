@@ -355,6 +355,7 @@ enum field {
 	PublicKey,
 	PresharedKey,
 	AllowedIPs,
+	DynamicIPs,
 	Endpoint,
 	PersistentKeepalive,
 
@@ -381,6 +382,7 @@ static enum field get_field(string_span_t s)
 	check_enum(PublicKey);
 	check_enum(PresharedKey);
 	check_enum(AllowedIPs);
+	check_enum(DynamicIPs);
 	check_enum(Endpoint);
 	check_enum(PersistentKeepalive);
 #ifndef MOBILE_WGQUICK_SUBSET
@@ -454,6 +456,7 @@ static void highlight_multivalue_value(struct highlight_span_array *ret, const s
 			append_highlight_span(ret, parent.s, s, HighlightError);
 		break;
 	case Address:
+	case DynamicIPs:
 	case AllowedIPs: {
 		size_t slash;
 
@@ -563,6 +566,7 @@ static void highlight_value(struct highlight_span_array *ret, const string_span_
 	}
 	case Address:
 	case DNS:
+	case DynamicIPs:
 	case AllowedIPs:
 		highlight_multivalue(ret, parent, s, section);
 		break;

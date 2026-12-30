@@ -61,7 +61,7 @@ extension TunnelConfiguration {
                     let keyWithCase = trimmedLine[..<equalsIndex].trimmingCharacters(in: .whitespacesAndNewlines)
                     let key = keyWithCase.lowercased()
                     let value = trimmedLine[trimmedLine.index(equalsIndex, offsetBy: 1)...].trimmingCharacters(in: .whitespacesAndNewlines)
-                    let keysWithMultipleEntriesAllowed: Set<String> = ["address", "allowedips", "dns"]
+                    let keysWithMultipleEntriesAllowed: Set<String> = ["address", "allowedips", "dynamicips", "dns"]
                     if let presentValue = attributes[key] {
                         if keysWithMultipleEntriesAllowed.contains(key) {
                             attributes[key] = presentValue + "," + value
@@ -72,7 +72,7 @@ extension TunnelConfiguration {
                         attributes[key] = value
                     }
                     let interfaceSectionKeys: Set<String> = ["privatekey", "listenport", "address", "dns", "mtu"]
-                    let peerSectionKeys: Set<String> = ["publickey", "presharedkey", "allowedips", "endpoint", "persistentkeepalive"]
+                    let peerSectionKeys: Set<String> = ["publickey", "presharedkey", "allowedips", "dynamicips", "endpoint", "persistentkeepalive"]
                     if parserState == .inInterfaceSection {
                         guard interfaceSectionKeys.contains(key) else {
                             throw ParseError.interfaceHasUnrecognizedKey(keyWithCase)
@@ -152,6 +152,9 @@ extension TunnelConfiguration {
             if !peer.allowedIPs.isEmpty {
                 let allowedIPsString = peer.allowedIPs.map { $0.stringRepresentation }.joined(separator: ", ")
                 output.append("AllowedIPs = \(allowedIPsString)\n")
+            }
+            if !peer.dynamicIPs.isEmpty {
+                output.append("DynamicIPs = \(peer.dynamicIPs.map { $0.stringRepresentation }.joined(separator: ", "))\n")
             }
             if let endpoint = peer.endpoint {
                 output.append("Endpoint = \(endpoint.stringRepresentation)\n")
@@ -233,6 +236,12 @@ extension TunnelConfiguration {
                 allowedIPs.append(allowedIP)
             }
             peer.allowedIPs = allowedIPs
+        }
+        for dynamicIPString in attributes["dynamicips"].splitToArray(trimmingCharacters: .whitespacesAndNewlines) {
+            guard let dynamicIP = IPAddressRange(from: dynamicIPString) else {
+                throw ParseError.peerHasInvalidAllowedIP(dynamicIPString)
+            }
+            peer.dynamicIPs.append(dynamicIP)
         }
         if let endpointString = attributes["endpoint"] {
             guard let endpoint = Endpoint(from: endpointString) else {

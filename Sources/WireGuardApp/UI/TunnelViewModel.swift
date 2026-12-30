@@ -253,6 +253,7 @@ class TunnelViewModel {
         var index: Int
         var scratchpad = [PeerField: String]()
         var fieldsWithError = Set<PeerField>()
+        private var dynamicIPs = [IPAddressRange]() // not in the form, kept when other fields are edited
         var validatedConfiguration: PeerConfiguration?
         var publicKey: PublicKey? {
             if let validatedConfiguration = validatedConfiguration {
@@ -299,6 +300,7 @@ class TunnelViewModel {
         func populateScratchpad() {
             guard let config = validatedConfiguration else { return }
             scratchpad = TunnelViewModel.PeerData.createScratchPad(from: config)
+            dynamicIPs = config.dynamicIPs
             updateExcludePrivateIPsFieldState()
         }
 
@@ -343,6 +345,7 @@ class TunnelViewModel {
                 return .error(tr("alertInvalidPeerMessagePublicKeyInvalid"))
             }
             var config = PeerConfiguration(publicKey: publicKey)
+            config.dynamicIPs = dynamicIPs
             var errorMessages = [String]()
             if let preSharedKeyString = scratchpad[.preSharedKey] {
                 if let preSharedKey = PreSharedKey(base64Key: preSharedKeyString) {

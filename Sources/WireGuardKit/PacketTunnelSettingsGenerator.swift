@@ -66,6 +66,7 @@ class PacketTunnelSettingsGenerator {
 
             let persistentKeepAlive = peer.persistentKeepAlive ?? 0
             wgSettings.append("persistent_keepalive_interval=\(persistentKeepAlive)\n")
+            peer.dynamicIPs.forEach { wgSettings.append("dynamic_ip=\($0.stringRepresentation)\n") }
             if !peer.allowedIPs.isEmpty {
                 wgSettings.append("replace_allowed_ips=true\n")
                 peer.allowedIPs.forEach { wgSettings.append("allowed_ip=\($0.stringRepresentation)\n") }
@@ -162,7 +163,7 @@ class PacketTunnelSettingsGenerator {
         }
 
         for peer in tunnelConfiguration.peers {
-            for addressRange in peer.allowedIPs {
+            for addressRange in peer.allowedIPs + peer.dynamicIPs {
                 if addressRange.address is IPv4Address {
                     ipv4IncludedRoutes.append(NEIPv4Route(destinationAddress: "\(addressRange.address)", subnetMask: "\(addressRange.subnetMask())"))
                 } else if addressRange.address is IPv6Address {
