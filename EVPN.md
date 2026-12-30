@@ -1,15 +1,16 @@
 # Różnice względem oryginału
 
-Jedno nowe pole w `[Peer]`: `EVPNAllowedRoutes`. Host, który je ma, może przez
-BGP EVPN ogłosić, że maszyna z tego zakresu działa u niego. Jej adres trafia
-wtedy do `AllowedIPs` tego hosta. Zakresy mogą się powtarzać między peerami.
+Jedno nowe pole w `[Peer]`: `DynamicIPs`, zapisywane tak samo jak `AllowedIPs`.
+Host, który je ma, może przez BGP EVPN ogłosić, że maszyna z tego zakresu działa
+u niego. Jej adres trafia wtedy do `AllowedIPs` tego hosta. Zakresy mogą się
+powtarzać między peerami.
 
 ```ini
 [Peer]
 PublicKey = ...
 Endpoint = waw.example.com:51820
 AllowedIPs = 100.64.0.1/32            # adres hosta w tunelu, zarazem adres sesji BGP
-EVPNAllowedRoutes = 10.10.0.0/16
+DynamicIPs = 10.10.0.0/16
 ```
 
 Bez tego pola aplikacja działa jak oryginał. Osobny commit podnosi `wireguard-go`.
@@ -28,5 +29,3 @@ Hosty ze wspólnym zakresem mogą przejąć sobie nawzajem adresy; wymaga tego m
 Maszyna podszywająca się pod cudzy adres może zrobić to samo, więc włącz na hostach
 filtr IP i MAC. Od klientów odrzucaj wszystkie trasy BGP i ustaw im `AllowedIPs` na ich `/32`.
 Przykład konfiguracji FRR: `Sources/WireGuardKitGo/evpn/testlab/lab.sh`.
-
-Pole nie jest widoczne w formularzu edycji na iOS, a zapis zmienionego peera je usuwa.

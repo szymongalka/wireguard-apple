@@ -39,7 +39,7 @@ class TunnelEditTableViewController: UITableViewController {
 
     let peerFields: [TunnelViewModel.PeerField] = [
         .publicKey, .preSharedKey, .endpoint,
-        .allowedIPs, .excludePrivateIPs, .persistentKeepAlive,
+        .allowedIPs, .excludePrivateIPs, .dynamicIPs, .persistentKeepAlive,
         .deletePeer
     ]
 
@@ -359,7 +359,7 @@ extension TunnelEditTableViewController {
         case .preSharedKey, .endpoint:
             cell.placeholderText = tr("tunnelEditPlaceholderTextOptional")
             cell.keyboardType = .default
-        case .allowedIPs:
+        case .allowedIPs, .dynamicIPs:
             cell.placeholderText = tr("tunnelEditPlaceholderTextOptional")
             cell.keyboardType = .numbersAndPunctuation
         case .persistentKeepAlive:

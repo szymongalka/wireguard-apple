@@ -20,7 +20,7 @@ class TunnelDetailTableViewController: UITableViewController {
 
     static let peerFields: [TunnelViewModel.PeerField] = [
         .publicKey, .preSharedKey, .endpoint,
-        .allowedIPs, .persistentKeepAlive,
+        .allowedIPs, .dynamicIPs, .persistentKeepAlive,
         .rxBytes, .txBytes, .lastHandshakeTime
     ]
 

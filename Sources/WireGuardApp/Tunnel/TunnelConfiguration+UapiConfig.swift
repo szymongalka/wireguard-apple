@@ -76,6 +76,9 @@ extension TunnelConfiguration {
         interfaceConfiguration?.dns = base?.interface.dns ?? []
         interfaceConfiguration?.dnsSearch = base?.interface.dnsSearch ?? []
         interfaceConfiguration?.mtu = base?.interface.mtu
+        for index in peerConfigurations.indices {
+            peerConfigurations[index].dynamicIPs = base?.peers.first { $0.publicKey == peerConfigurations[index].publicKey }?.dynamicIPs ?? []
+        }
 
         if let interfaceConfiguration = interfaceConfiguration {
             self.init(name: base?.name, interface: interfaceConfiguration, peers: peerConfigurations)

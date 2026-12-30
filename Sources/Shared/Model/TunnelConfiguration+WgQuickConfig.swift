@@ -61,7 +61,7 @@ extension TunnelConfiguration {
                     let keyWithCase = trimmedLine[..<equalsIndex].trimmingCharacters(in: .whitespacesAndNewlines)
                     let key = keyWithCase.lowercased()
                     let value = trimmedLine[trimmedLine.index(equalsIndex, offsetBy: 1)...].trimmingCharacters(in: .whitespacesAndNewlines)
-                    let keysWithMultipleEntriesAllowed: Set<String> = ["address", "allowedips", "dns", "evpnallowedroutes"]
+                    let keysWithMultipleEntriesAllowed: Set<String> = ["address", "allowedips", "dynamicips", "dns"]
                     if let presentValue = attributes[key] {
                         if keysWithMultipleEntriesAllowed.contains(key) {
                             attributes[key] = presentValue + "," + value
@@ -72,7 +72,7 @@ extension TunnelConfiguration {
                         attributes[key] = value
                     }
                     let interfaceSectionKeys: Set<String> = ["privatekey", "listenport", "address", "dns", "mtu"]
-                    let peerSectionKeys: Set<String> = ["publickey", "presharedkey", "allowedips", "endpoint", "persistentkeepalive", "evpnallowedroutes"]
+                    let peerSectionKeys: Set<String> = ["publickey", "presharedkey", "allowedips", "dynamicips", "endpoint", "persistentkeepalive"]
                     if parserState == .inInterfaceSection {
                         guard interfaceSectionKeys.contains(key) else {
                             throw ParseError.interfaceHasUnrecognizedKey(keyWithCase)
@@ -153,15 +153,15 @@ extension TunnelConfiguration {
                 let allowedIPsString = peer.allowedIPs.map { $0.stringRepresentation }.joined(separator: ", ")
                 output.append("AllowedIPs = \(allowedIPsString)\n")
             }
+            if !peer.dynamicIPs.isEmpty {
+                let dynamicIPsString = peer.dynamicIPs.map { $0.stringRepresentation }.joined(separator: ", ")
+                output.append("DynamicIPs = \(dynamicIPsString)\n")
+            }
             if let endpoint = peer.endpoint {
                 output.append("Endpoint = \(endpoint.stringRepresentation)\n")
             }
             if let persistentKeepAlive = peer.persistentKeepAlive {
                 output.append("PersistentKeepalive = \(persistentKeepAlive)\n")
-            }
-            if !peer.evpnAllowedRoutes.isEmpty {
-                let routesString = peer.evpnAllowedRoutes.map { $0.stringRepresentation }.joined(separator: ", ")
-                output.append("EVPNAllowedRoutes = \(routesString)\n")
             }
         }
 
@@ -238,6 +238,16 @@ extension TunnelConfiguration {
             }
             peer.allowedIPs = allowedIPs
         }
+        if let dynamicIPsString = attributes["dynamicips"] {
+            var dynamicIPs = [IPAddressRange]()
+            for dynamicIPString in dynamicIPsString.splitToArray(trimmingCharacters: .whitespacesAndNewlines) {
+                guard let dynamicIP = IPAddressRange(from: dynamicIPString) else {
+                    throw ParseError.peerHasInvalidAllowedIP(dynamicIPString)
+                }
+                dynamicIPs.append(dynamicIP)
+            }
+            peer.dynamicIPs = dynamicIPs
+        }
         if let endpointString = attributes["endpoint"] {
             guard let endpoint = Endpoint(from: endpointString) else {
                 throw ParseError.peerHasInvalidEndpoint(endpointString)
@@ -249,12 +259,6 @@ extension TunnelConfiguration {
                 throw ParseError.peerHasInvalidPersistentKeepAlive(persistentKeepAliveString)
             }
             peer.persistentKeepAlive = persistentKeepAlive
-        }
-        if let routesString = attributes["evpnallowedroutes"] {
-            peer.evpnAllowedRoutes = try routesString.splitToArray(trimmingCharacters: .whitespacesAndNewlines).map {
-                guard let route = IPAddressRange(from: $0) else { throw ParseError.peerHasInvalidAllowedIP($0) }
-                return route
-            }
         }
         return peer
     }

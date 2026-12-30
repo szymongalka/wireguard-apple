@@ -82,6 +82,7 @@
 "tunnelPeerEndpoint" = "Adres";
 "tunnelPeerPersistentKeepalive" = "Utrzymanie połączenia";
 "tunnelPeerAllowedIPs" = "Dozwolone adresy IP";
+"Dynamic IPs" = "Dynamiczne adresy IP";
 "tunnelPeerRxBytes" = "Otrzymane dane";
 "tunnelPeerTxBytes" = "Dane wysłane";
 "tunnelPeerLastHandshakeTime" = "Ostatni uścisk dłoni (handshake)";
