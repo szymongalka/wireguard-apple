@@ -61,7 +61,7 @@ extension TunnelConfiguration {
                     let keyWithCase = trimmedLine[..<equalsIndex].trimmingCharacters(in: .whitespacesAndNewlines)
                     let key = keyWithCase.lowercased()
                     let value = trimmedLine[trimmedLine.index(equalsIndex, offsetBy: 1)...].trimmingCharacters(in: .whitespacesAndNewlines)
-                    let keysWithMultipleEntriesAllowed: Set<String> = ["address", "allowedips", "dns"]
+                    let keysWithMultipleEntriesAllowed: Set<String> = ["address", "allowedips", "dns", "evpnallowedroutes"]
                     if let presentValue = attributes[key] {
                         if keysWithMultipleEntriesAllowed.contains(key) {
                             attributes[key] = presentValue + "," + value
@@ -72,7 +72,7 @@ extension TunnelConfiguration {
                         attributes[key] = value
                     }
                     let interfaceSectionKeys: Set<String> = ["privatekey", "listenport", "address", "dns", "mtu"]
-                    let peerSectionKeys: Set<String> = ["publickey", "presharedkey", "allowedips", "endpoint", "persistentkeepalive"]
+                    let peerSectionKeys: Set<String> = ["publickey", "presharedkey", "allowedips", "endpoint", "persistentkeepalive", "evpnallowedroutes"]
                     if parserState == .inInterfaceSection {
                         guard interfaceSectionKeys.contains(key) else {
                             throw ParseError.interfaceHasUnrecognizedKey(keyWithCase)
@@ -158,6 +158,10 @@ extension TunnelConfiguration {
             }
             if let persistentKeepAlive = peer.persistentKeepAlive {
                 output.append("PersistentKeepalive = \(persistentKeepAlive)\n")
+            }
+            if !peer.evpnAllowedRoutes.isEmpty {
+                let routesString = peer.evpnAllowedRoutes.map { $0.stringRepresentation }.joined(separator: ", ")
+                output.append("EVPNAllowedRoutes = \(routesString)\n")
             }
         }
 
@@ -245,6 +249,12 @@ extension TunnelConfiguration {
                 throw ParseError.peerHasInvalidPersistentKeepAlive(persistentKeepAliveString)
             }
             peer.persistentKeepAlive = persistentKeepAlive
+        }
+        if let routesString = attributes["evpnallowedroutes"] {
+            peer.evpnAllowedRoutes = try routesString.splitToArray(trimmingCharacters: .whitespacesAndNewlines).map {
+                guard let route = IPAddressRange(from: $0) else { throw ParseError.peerHasInvalidAllowedIP($0) }
+                return route
+            }
         }
         return peer
     }

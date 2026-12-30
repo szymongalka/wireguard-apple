@@ -74,6 +74,22 @@ class PacketTunnelSettingsGenerator {
         return (wgSettings, resolutionResults)
     }
 
+    /// Settings for `wgSetEVPN`. Empty if no peer may announce routes.
+    func evpnConfiguration() -> String {
+        let peers = tunnelConfiguration.peers
+        guard peers.contains(where: { !$0.evpnAllowedRoutes.isEmpty }) else { return "" }
+
+        var lines = tunnelConfiguration.interface.addresses.map { "local=\($0.address)" }
+        lines += peers.flatMap { $0.allowedIPs }.map { "static=\($0.stringRepresentation)" }
+        for peer in peers where !peer.evpnAllowedRoutes.isEmpty {
+            // The peer's BGP address is the first single address in its AllowedIPs.
+            guard let host = peer.allowedIPs.first(where: { $0.networkPrefixLength == ($0.address is IPv4Address ? 32 : 128) }) else { continue }
+            lines.append("peer=\(peer.publicKey.hexKey),\(host.address)")
+            lines += peer.evpnAllowedRoutes.map { "allow=\($0.stringRepresentation)" }
+        }
+        return lines.joined(separator: "\n")
+    }
+
     func generateNetworkSettings() -> NEPacketTunnelNetworkSettings {
         /* iOS requires a tunnel endpoint, whereas in WireGuard it's valid for
          * a tunnel to have no endpoint, or for there to be many endpoints, in
@@ -161,8 +177,11 @@ class PacketTunnelSettingsGenerator {
             }
         }
 
-        for peer in tunnelConfiguration.peers {
-            for addressRange in peer.allowedIPs {
+        // The EVPN ranges always go into the tunnel, where packets without a peer are dropped.
+        let evpnRoutes = Set(tunnelConfiguration.peers.flatMap { $0.evpnAllowedRoutes })
+            .subtracting(tunnelConfiguration.peers.flatMap { $0.allowedIPs })
+        for allowedRanges in tunnelConfiguration.peers.map({ $0.allowedIPs }) + [Array(evpnRoutes)] {
+            for addressRange in allowedRanges {
                 if addressRange.address is IPv4Address {
                     ipv4IncludedRoutes.append(NEIPv4Route(destinationAddress: "\(addressRange.address)", subnetMask: "\(addressRange.subnetMask())"))
                 } else if addressRange.address is IPv6Address {

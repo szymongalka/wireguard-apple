@@ -13,6 +13,9 @@ public struct PeerConfiguration {
     public var txBytes: UInt64?
     public var lastHandshakeTime: Date?
 
+    /// Ranges in which this peer may announce its VMs over BGP EVPN. May overlap between peers.
+    public var evpnAllowedRoutes = [IPAddressRange]()
+
     public init(publicKey: PublicKey) {
         self.publicKey = publicKey
     }
@@ -24,7 +27,8 @@ extension PeerConfiguration: Equatable {
             lhs.preSharedKey == rhs.preSharedKey &&
             Set(lhs.allowedIPs) == Set(rhs.allowedIPs) &&
             lhs.endpoint == rhs.endpoint &&
-            lhs.persistentKeepAlive == rhs.persistentKeepAlive
+            lhs.persistentKeepAlive == rhs.persistentKeepAlive &&
+            Set(lhs.evpnAllowedRoutes) == Set(rhs.evpnAllowedRoutes)
     }
 }
 
@@ -35,6 +39,7 @@ extension PeerConfiguration: Hashable {
         hasher.combine(Set(allowedIPs))
         hasher.combine(endpoint)
         hasher.combine(persistentKeepAlive)
+        hasher.combine(Set(evpnAllowedRoutes))
 
     }
 }
