@@ -11,9 +11,9 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// DialThrough returns a dialer bound to the tunnel interface. Without this,
+// dialThrough returns a dialer bound to the tunnel interface. Without this,
 // sockets of a packet tunnel provider bypass its own tunnel.
-func DialThrough(name string) func(context.Context, string) (net.Conn, error) {
+func dialThrough(name string) func(context.Context, string) (net.Conn, error) {
 	return func(ctx context.Context, addr string) (net.Conn, error) {
 		iface, err := net.InterfaceByName(name)
 		if err != nil {

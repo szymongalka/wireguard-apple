@@ -53,9 +53,8 @@ func (l CLogger) Printf(format string, args ...interface{}) {
 }
 
 type tunnelHandle struct {
-	*device.Device
+	*evpn.Device
 	*device.Logger
-	evpn *evpn.Speaker
 }
 
 var tunnelHandles = make(map[int32]tunnelHandle)
@@ -109,7 +108,7 @@ func wgTurnOn(settings *C.char, tunFd int32) int32 {
 		return -1
 	}
 	logger.Verbosef("Attaching to interface")
-	dev := device.NewDevice(tun, conn.NewStdNetBind(), logger)
+	dev := evpn.NewDevice(tun, conn.NewStdNetBind(), logger)
 
 	err = dev.IpcSet(C.GoString(settings))
 	if err != nil {
@@ -131,7 +130,7 @@ func wgTurnOn(settings *C.char, tunFd int32) int32 {
 		unix.Close(dupTunFd)
 		return -1
 	}
-	tunnelHandles[i] = tunnelHandle{dev, logger, nil}
+	tunnelHandles[i] = tunnelHandle{dev, logger}
 	return i
 }
 
@@ -142,9 +141,6 @@ func wgTurnOff(tunnelHandle int32) {
 		return
 	}
 	delete(tunnelHandles, tunnelHandle)
-	if dev.evpn != nil {
-		dev.evpn.Stop()
-	}
 	dev.Close()
 }
 
@@ -160,30 +156,6 @@ func wgSetConfig(tunnelHandle int32, settings *C.char) int64 {
 		if ipcErr, ok := err.(*device.IPCError); ok {
 			return ipcErr.ErrorCode()
 		}
-		return -1
-	}
-	return 0
-}
-
-// wgSetEVPN must follow every wgSetConfig that replaces peers, since that wipes the learned routes.
-//
-//export wgSetEVPN
-func wgSetEVPN(tunnelHandle int32, config, interfaceName *C.char) int32 {
-	dev, ok := tunnelHandles[tunnelHandle]
-	if !ok {
-		return -1
-	}
-	if dev.evpn != nil {
-		dev.evpn.Stop()
-		dev.evpn = nil
-	}
-	var err error
-	if settings := C.GoString(config); settings != "" {
-		dev.evpn, err = evpn.Start(settings, dev.IpcSet, evpn.DialThrough(C.GoString(interfaceName)), dev.Verbosef)
-	}
-	tunnelHandles[tunnelHandle] = dev
-	if err != nil {
-		dev.Errorf("Unable to start EVPN: %v", err)
 		return -1
 	}
 	return 0

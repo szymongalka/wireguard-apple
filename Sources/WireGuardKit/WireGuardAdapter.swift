@@ -198,7 +198,6 @@ public class WireGuardAdapter {
                     try self.startWireGuardBackend(wgConfig: wgConfig),
                     settingsGenerator
                 )
-                self.configureEVPN()
                 self.networkMonitor = networkMonitor
                 completionHandler(nil)
             } catch let error as WireGuardAdapterError {
@@ -269,7 +268,6 @@ public class WireGuardAdapter {
                     #endif
 
                     self.state = .started(handle, settingsGenerator)
-                    self.configureEVPN()
 
                 case .temporaryShutdown:
                     self.state = .temporaryShutdown(settingsGenerator)
@@ -385,14 +383,6 @@ public class WireGuardAdapter {
         return handle
     }
 
-    /// (Re)starts route learning over BGP EVPN, or stops it if the configuration has none.
-    private func configureEVPN() {
-        guard case .started(let handle, let settingsGenerator) = self.state else { return }
-        if wgSetEVPN(handle, settingsGenerator.evpnConfiguration(), self.interfaceName ?? "") != 0 {
-            self.logHandler(.error, "Failed to start EVPN")
-        }
-    }
-
     /// Resolves the hostnames in the given tunnel configuration and return settings generator.
     /// - Parameter tunnelConfiguration: an instance of type `TunnelConfiguration`.
     /// - Throws: an error of type `WireGuardAdapterError`.
@@ -462,7 +452,6 @@ public class WireGuardAdapter {
                     try self.startWireGuardBackend(wgConfig: wgConfig),
                     settingsGenerator
                 )
-                self.configureEVPN()
             } catch {
                 self.logHandler(.error, "Failed to restart backend: \(error.localizedDescription)")
             }

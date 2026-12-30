@@ -1,31 +1,49 @@
 # Różnice względem oryginału
 
-Jedno nowe pole w `[Peer]`: `DynamicIPs`, zapisywane tak samo jak `AllowedIPs`.
-Host, który je ma, może przez BGP EVPN ogłosić, że maszyna z tego zakresu działa
-u niego. Jej adres trafia wtedy do `AllowedIPs` tego hosta. Zakresy mogą się
-powtarzać między peerami.
+Nowe pole `DynamicIPs` w `[Peer]`, zapisywane jak `AllowedIPs`. Host może przez
+BGP EVPN ogłosić, że maszyna z tego zakresu działa u niego. Jej adres trafia
+wtedy do jego `AllowedIPs`. Zakresy mogą się powtarzać między peerami.
 
 ```ini
 [Peer]
 PublicKey = ...
-Endpoint = waw.example.com:51820
-AllowedIPs = 100.64.0.1/32            # adres hosta w tunelu, zarazem adres sesji BGP
+AllowedIPs = 100.64.0.1/32     # pierwszy pojedynczy adres to adres BGP hosta
 DynamicIPs = 10.10.0.0/16
+Endpoint = waw.example.com:51820
 ```
 
-Bez tego pola aplikacja działa jak oryginał. Osobny commit podnosi `wireguard-go`.
+Cała logika jest w `Sources/WireGuardKitGo/evpn`. Bez `DynamicIPs` BGP się nie uruchamia.
 
-## Zasady bezpieczeństwa
+## Bezpieczeństwo
 
 - Klient tylko słucha: niczego nie ogłasza i nie przyjmuje połączeń.
-- Host może ogłosić wyłącznie maszyny działające u niego, w swoim zakresie.
-  Trasy przekazane w imieniu innych hostów są odrzucane, więc route reflector
-  nie jest obsługiwany: sesja jest z każdym hostem osobno.
-- Adresów wpisanych w `AllowedIPs` BGP nie zmieni. Najważniejsze maszyny wpisz tam na stałe.
-- Pakiet z zakresu EVPN bez znanej trasy jest odrzucany w tunelu.
-- Po utracie sesji trasy są utrzymywane przez 5 minut.
+- Host ogłasza wyłącznie własne maszyny, w swoim zakresie. Trasy przekazane za
+  inne hosty są odrzucane, więc route reflector nie jest obsługiwany.
+- Pojedynczych adresów z `AllowedIPs` BGP nie zmieni. Tam wpisz najważniejsze maszyny.
+- Pakiet z zakresu bez znanej trasy jest odrzucany w tunelu.
+- Hosty ze wspólnym zakresem mogą przejąć sobie adresy, a podszywająca się VM razem
+  z nimi. Włącz na hostach filtr IP i MAC.
 
-Hosty ze wspólnym zakresem mogą przejąć sobie nawzajem adresy; wymaga tego migracja.
-Maszyna podszywająca się pod cudzy adres może zrobić to samo, więc włącz na hostach
-filtr IP i MAC. Od klientów odrzucaj wszystkie trasy BGP i ustaw im `AllowedIPs` na ich `/32`.
-Przykład konfiguracji FRR: `Sources/WireGuardKitGo/evpn/testlab/lab.sh`.
+FRR na hoście (klienci `100.64.0.0/24`):
+
+```
+router bgp 65000
+ neighbor CLIENTS peer-group
+ neighbor CLIENTS remote-as 65000
+ neighbor CLIENTS passive
+ bgp listen range 100.64.0.0/24 peer-group CLIENTS
+ address-family l2vpn evpn
+  neighbor CLIENTS activate
+  neighbor CLIENTS route-map DENY in
+ exit-address-family
+route-map DENY deny 10
+```
+
+## Aktualizacja z oryginału
+
+```
+git remote add upstream https://github.com/WireGuard/wireguard-apple.git
+git fetch upstream && git merge upstream/master
+```
+
+Przy konflikcie w `go.mod` lub `go.sum` weź nowszą wersję i uruchom `go mod tidy`.

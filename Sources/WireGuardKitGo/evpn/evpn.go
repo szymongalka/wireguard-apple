@@ -3,13 +3,12 @@
 // Package evpn learns over BGP EVPN which hypervisor an IP address lives on
 // and moves that address to the hypervisor's WireGuard peer. It only listens:
 // it announces nothing, and it only uses a route that the peer itself
-// originated, inside the ranges configured for that peer.
+// originated, inside the DynamicIPs configured for that peer.
 package evpn
 
 import (
 	"context"
 	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -18,22 +17,108 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"golang.zx2c4.com/wireguard/conn"
+	"golang.zx2c4.com/wireguard/device"
+	"golang.zx2c4.com/wireguard/tun"
 )
 
 const (
 	holdTime    = 90 * time.Second
 	keepRoutes  = 5 * time.Minute // after losing a session
 	maxRoutes   = 10000           // per peer
-	maxBackoff  = 30 * time.Second
+	retryDelay  = 5 * time.Second
 	settleDelay = 100 * time.Millisecond
 )
 
+// Device is a device.Device that also understands dynamic_ip=PREFIX in the
+// peer sections of a complete configuration.
+type Device struct {
+	*device.Device
+	tun     tun.Device
+	log     *device.Logger
+	speaker *speaker
+}
+
+func NewDevice(t tun.Device, bind conn.Bind, log *device.Logger) *Device {
+	return &Device{device.NewDevice(t, bind, log), t, log, nil}
+}
+
+func (d *Device) IpcSet(conf string) error {
+	if !strings.HasPrefix(conf, "private_key=") { // a partial update keeps the peers
+		return d.Device.IpcSet(conf)
+	}
+	d.stop()
+	conf, peers, fixed, err := parseConfig(conf)
+	if err != nil {
+		return err
+	}
+	if err := d.Device.IpcSet(conf); err != nil || len(peers) == 0 {
+		return err
+	}
+	name, err := d.tun.Name()
+	if err != nil {
+		return err
+	}
+	d.speaker = start(peers, fixed, d.Device.IpcSet, dialThrough(name), d.log.Verbosef)
+	return nil
+}
+
+func (d *Device) Close() {
+	d.stop()
+	d.Device.Close()
+}
+
+func (d *Device) stop() {
+	if d.speaker != nil {
+		d.speaker.cancel()
+		d.speaker.wg.Wait()
+		d.speaker = nil
+	}
+}
+
+// parseConfig takes the dynamic_ip lines out of conf. The first single address
+// in a peer's AllowedIPs is its BGP address. All single addresses are fixed.
+func parseConfig(conf string) (rest string, peers []*peer, fixed map[netip.Addr]bool, err error) {
+	fixed = map[netip.Addr]bool{}
+	var all []*peer
+	for _, line := range strings.SplitAfter(conf, "\n") {
+		k, v, _ := strings.Cut(strings.TrimSpace(line), "=")
+		if k == "public_key" {
+			all = append(all, &peer{key: v, routes: map[string]route{}})
+		}
+		if k == "allowed_ip" || k == "dynamic_ip" {
+			prefix, err := netip.ParsePrefix(v)
+			if err != nil || len(all) == 0 {
+				return "", nil, nil, fmt.Errorf("invalid %s: %q", k, v)
+			}
+			p := all[len(all)-1]
+			if k == "dynamic_ip" {
+				p.allow = append(p.allow, prefix.Masked())
+				continue
+			}
+			if prefix.IsSingleIP() {
+				fixed[prefix.Addr()] = true
+				if !p.addr.IsValid() {
+					p.addr = prefix.Addr()
+				}
+			}
+		}
+		rest += line
+	}
+	for _, p := range all {
+		if len(p.allow) > 0 && p.addr.IsValid() {
+			peers = append(peers, p)
+		}
+	}
+	return rest, peers, fixed, nil
+}
+
 type peer struct {
-	key      string // hex, as in the UAPI
-	addr     netip.Addr
-	allow    []netip.Prefix
-	routes   map[string]route // by NLRI
-	previous map[string]route // from the last session, until resynchronised
+	key    string // hex, as in the UAPI
+	addr   netip.Addr
+	allow  []netip.Prefix
+	routes map[string]route // by NLRI
 }
 
 type route struct {
@@ -41,98 +126,33 @@ type route struct {
 	seq  uint32 // MAC mobility: the latest move wins
 }
 
-type Speaker struct {
-	set      func(uapi string) error
-	logf     func(format string, args ...any)
-	dial     func(ctx context.Context, addr string) (net.Conn, error)
-	routerID netip.Addr
-	fixed    map[netip.Prefix]bool // AllowedIPs from the config and our own addresses
-	peers    []*peer
-	cancel   context.CancelFunc
-	wg       sync.WaitGroup
-	changed  chan struct{}
+type speaker struct {
+	peers   []*peer
+	fixed   map[netip.Addr]bool
+	set     func(uapi string) error
+	dial    func(ctx context.Context, addr string) (net.Conn, error)
+	logf    func(format string, args ...any)
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
+	changed chan struct{}
 
-	mu        sync.Mutex
+	mu        sync.Mutex // protects the peers' routes
 	installed map[netip.Addr]*peer
 }
 
-// Start parses config, which has the lines local=ADDR, static=PREFIX and, for
-// each peer, peer=KEY,ADDR followed by its allow=PREFIX lines.
-func Start(config string, set func(string) error, dial func(context.Context, string) (net.Conn, error), logf func(string, ...any)) (*Speaker, error) {
-	s := &Speaker{
-		set: set, dial: dial, logf: logf,
-		fixed: map[netip.Prefix]bool{}, installed: map[netip.Addr]*peer{}, changed: make(chan struct{}, 1),
-	}
-	for _, line := range strings.Fields(config) {
-		k, v, _ := strings.Cut(line, "=")
-		if err := s.configure(k, v); err != nil {
-			return nil, fmt.Errorf("%s: %w", line, err)
-		}
-	}
-	if !s.routerID.IsValid() || len(s.peers) == 0 {
-		return nil, errors.New("EVPN needs an IPv4 interface address and a peer with allowed routes")
-	}
+func start(peers []*peer, fixed map[netip.Addr]bool, set func(string) error, dial func(context.Context, string) (net.Conn, error), logf func(string, ...any)) *speaker {
 	ctx, cancel := context.WithCancel(context.Background())
-	s.cancel = cancel
-	for _, p := range s.peers {
-		s.wg.Add(1)
+	s := &speaker{peers: peers, fixed: fixed, set: set, dial: dial, logf: logf, cancel: cancel, changed: make(chan struct{}, 1)}
+	s.wg.Add(len(peers) + 1)
+	for _, p := range peers {
 		go func() { defer s.wg.Done(); s.run(ctx, p) }()
 	}
-	s.wg.Add(1)
 	go func() { defer s.wg.Done(); s.install(ctx) }()
-	return s, nil
+	return s
 }
 
-func (s *Speaker) Stop() {
-	s.cancel()
-	s.wg.Wait()
-}
-
-func (s *Speaker) configure(k, v string) error {
-	switch k {
-	case "local":
-		a, err := netip.ParseAddr(v)
-		if err != nil {
-			return err
-		}
-		s.fixed[netip.PrefixFrom(a, a.BitLen())] = true
-		if a.Is4() && !s.routerID.IsValid() {
-			s.routerID = a
-		}
-	case "static":
-		p, err := netip.ParsePrefix(v)
-		if err != nil {
-			return err
-		}
-		s.fixed[p.Masked()] = true
-	case "peer":
-		key, addr, _ := strings.Cut(v, ",")
-		if b, err := hex.DecodeString(key); err != nil || len(b) != 32 {
-			return errors.New("invalid public key")
-		}
-		a, err := netip.ParseAddr(addr)
-		if err != nil {
-			return err
-		}
-		s.peers = append(s.peers, &peer{key: key, addr: a, routes: map[string]route{}})
-	case "allow":
-		p, err := netip.ParsePrefix(v)
-		if err != nil {
-			return err
-		}
-		if len(s.peers) == 0 {
-			return errors.New("no peer")
-		}
-		last := s.peers[len(s.peers)-1]
-		last.allow = append(last.allow, p.Masked())
-	default:
-		return errors.New("unknown key")
-	}
-	return nil
-}
-
-func (s *Speaker) permitted(p *peer, a netip.Addr) bool {
-	if s.fixed[netip.PrefixFrom(a, a.BitLen())] {
+func (s *speaker) permitted(p *peer, a netip.Addr) bool {
+	if s.fixed[a] {
 		return false
 	}
 	for _, r := range p.allow {
@@ -143,64 +163,40 @@ func (s *Speaker) permitted(p *peer, a netip.Addr) bool {
 	return false
 }
 
-func (s *Speaker) run(ctx context.Context, p *peer) {
-	backoff := time.Second
-	var expire *time.Timer
-	for {
-		start := time.Now()
-		err := s.session(ctx, p, func() {
-			if expire != nil {
-				expire.Stop()
-				expire = nil
-			}
-		})
-		if ctx.Err() != nil {
-			if expire != nil {
-				expire.Stop()
-			}
-			return
+func (s *speaker) run(ctx context.Context, p *peer) {
+	seen := time.Now()
+	for ctx.Err() == nil {
+		up, err := s.session(ctx, p)
+		if up {
+			seen = time.Now()
+		} else if time.Since(seen) > keepRoutes {
+			s.mu.Lock()
+			p.routes = map[string]route{}
+			s.mu.Unlock()
+			s.notify()
 		}
 		s.logf("EVPN: %s: %v", p.addr, err)
-		if expire == nil {
-			expire = time.AfterFunc(keepRoutes, func() { s.drop(p, true) })
-		}
-		if time.Since(start) > time.Minute {
-			backoff = time.Second
-		}
 		select {
 		case <-ctx.Done():
-			expire.Stop()
-			return
-		case <-time.After(backoff):
-			backoff = min(2*backoff, maxBackoff)
+		case <-time.After(retryDelay):
 		}
 	}
 }
 
-// drop forgets the routes of the previous session, or all of them.
-func (s *Speaker) drop(p *peer, all bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	p.previous = nil
-	if all {
-		p.routes = map[string]route{}
-	}
-	s.notify()
-}
-
-func (s *Speaker) notify() {
+func (s *speaker) notify() {
 	select {
 	case s.changed <- struct{}{}:
 	default:
 	}
 }
 
-func (s *Speaker) session(ctx context.Context, p *peer, established func()) error {
+// session returns when the connection ends, and whether it had been established.
+func (s *speaker) session(ctx context.Context, p *peer) (bool, error) {
 	dctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 	c, err := s.dial(dctx, netip.AddrPortFrom(p.addr, 179).String())
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer c.Close()
 	defer context.AfterFunc(ctx, func() { c.Close() })()
@@ -210,33 +206,26 @@ func (s *Speaker) session(ctx context.Context, p *peer, established func()) erro
 	c.SetDeadline(time.Now().Add(15 * time.Second))
 	body, err := expect(c, 1)
 	if err != nil {
-		return err
+		return false, err
 	}
-	open, hold, err := answerOpen(body, s.routerID)
+	open, hold, err := answerOpen(body, c.LocalAddr().(*net.TCPAddr).AddrPort().Addr())
 	if err != nil {
-		return err
+		return false, err
 	}
 	if _, err = c.Write(append(open, keepalive()...)); err != nil {
-		return err
+		return false, err
 	}
 	if _, err = expect(c, 4); err != nil {
-		return err
+		return false, err
 	}
 	c.SetDeadline(time.Time{})
-	established()
 	s.logf("EVPN: %s: established", p.addr)
 
+	// Start over, but leave the old routes installed until the new ones arrive.
 	s.mu.Lock()
-	if p.previous == nil {
-		p.previous = map[string]route{}
-	}
-	for k, r := range p.routes {
-		p.previous[k] = r
-	}
 	p.routes = map[string]route{}
 	s.mu.Unlock()
-	resync := time.AfterFunc(time.Minute, func() { s.drop(p, false) })
-	defer resync.Stop()
+	time.AfterFunc(5*time.Second, s.notify)
 
 	done := make(chan struct{})
 	defer close(done)
@@ -260,21 +249,21 @@ func (s *Speaker) session(ctx context.Context, p *peer, established func()) erro
 		c.SetReadDeadline(time.Now().Add(hold))
 		typ, body, err := readMessage(c)
 		if err != nil {
-			return err
+			return true, err
 		}
 		switch typ {
 		case 2:
 			if err := s.update(p, body); err != nil {
-				return err
+				return true, err
 			}
 		case 4, 5: // KEEPALIVE, ROUTE-REFRESH
 		default:
-			return unexpected(typ, body)
+			return true, unexpected(typ, body)
 		}
 	}
 }
 
-func (s *Speaker) update(p *peer, body []byte) error {
+func (s *speaker) update(p *peer, body []byte) error {
 	u, err := parseUpdate(body)
 	if err != nil {
 		return err
@@ -283,17 +272,15 @@ func (s *Speaker) update(p *peer, body []byte) error {
 	defer s.mu.Unlock()
 	for _, n := range u.withdrawn {
 		delete(p.routes, n.key)
-		delete(p.previous, n.key)
 	}
 	for _, n := range u.reachable {
 		delete(p.routes, n.key)
-		delete(p.previous, n.key)
 		if !u.foreign && n.addr.IsValid() && s.permitted(p, n.addr) {
 			p.routes[n.key] = route{n.addr, u.seq}
 		}
 	}
 	if len(p.routes) > maxRoutes {
-		p.routes, p.previous = map[string]route{}, nil
+		p.routes = map[string]route{}
 		s.notify()
 		return errors.New("too many routes")
 	}
@@ -302,32 +289,19 @@ func (s *Speaker) update(p *peer, body []byte) error {
 }
 
 // choose picks one peer per address. Ties go to the first peer in the config.
-func (s *Speaker) choose() map[netip.Addr]*peer {
+func (s *speaker) choose() map[netip.Addr]*peer {
 	want, seq := map[netip.Addr]*peer{}, map[netip.Addr]uint32{}
-	for _, current := range []bool{true, false} {
-		found := map[netip.Addr]bool{}
-		for a := range want {
-			found[a] = true
-		}
-		for _, p := range s.peers {
-			routes := p.routes
-			if !current {
-				routes = p.previous
-			}
-			for _, r := range routes {
-				if found[r.addr] { // confirmed routes beat old ones
-					continue
-				}
-				if want[r.addr] == nil || r.seq > seq[r.addr] {
-					want[r.addr], seq[r.addr] = p, r.seq
-				}
+	for _, p := range s.peers {
+		for _, r := range p.routes {
+			if want[r.addr] == nil || r.seq > seq[r.addr] {
+				want[r.addr], seq[r.addr] = p, r.seq
 			}
 		}
 	}
 	return want
 }
 
-func (s *Speaker) install(ctx context.Context) {
+func (s *speaker) install(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -438,6 +412,9 @@ func answerOpen(b []byte, id netip.Addr) (open []byte, hold time.Duration, err e
 	if !evpn || !as4 {
 		return nil, 0, errors.New("peer does not offer EVPN")
 	}
+	if id = id.Unmap(); !id.Is4() {
+		return nil, 0, errors.New("BGP needs an IPv4 tunnel address")
+	}
 	hold = min(holdTime, time.Duration(binary.BigEndian.Uint16(b[3:]))*time.Second)
 	if hold < 3*time.Second {
 		return nil, 0, errors.New("peer's hold time is too short")
@@ -475,15 +452,12 @@ func parseUpdate(b []byte) (u update, err error) {
 		return u, errMalformed
 	}
 	for b = b[2 : 2+n]; len(b) > 0; {
-		if len(b) < 4 {
-			// The shortest possible attribute has 3 bytes and no value.
-			if len(b) == 3 && b[0]&0x10 == 0 && b[2] == 0 {
-				return u, nil
-			}
+		extended := int(b[0] >> 4 & 1) // two length bytes instead of one
+		if len(b) < 3+extended {
 			return u, errMalformed
 		}
 		typ, n, off := b[1], int(b[2]), 3
-		if b[0]&0x10 != 0 {
+		if extended == 1 {
 			n, off = int(binary.BigEndian.Uint16(b[2:])), 4
 		}
 		if len(b) < off+n {

@@ -66,28 +66,13 @@ class PacketTunnelSettingsGenerator {
 
             let persistentKeepAlive = peer.persistentKeepAlive ?? 0
             wgSettings.append("persistent_keepalive_interval=\(persistentKeepAlive)\n")
+            peer.dynamicIPs.forEach { wgSettings.append("dynamic_ip=\($0.stringRepresentation)\n") }
             if !peer.allowedIPs.isEmpty {
                 wgSettings.append("replace_allowed_ips=true\n")
                 peer.allowedIPs.forEach { wgSettings.append("allowed_ip=\($0.stringRepresentation)\n") }
             }
         }
         return (wgSettings, resolutionResults)
-    }
-
-    /// Settings for `wgSetEVPN`. Empty if no peer may announce routes.
-    func evpnConfiguration() -> String {
-        let peers = tunnelConfiguration.peers
-        guard peers.contains(where: { !$0.dynamicIPs.isEmpty }) else { return "" }
-
-        var lines = tunnelConfiguration.interface.addresses.map { "local=\($0.address)" }
-        lines += peers.flatMap { $0.allowedIPs }.map { "static=\($0.stringRepresentation)" }
-        for peer in peers where !peer.dynamicIPs.isEmpty {
-            // The peer's BGP address is the first single address in its AllowedIPs.
-            guard let host = peer.allowedIPs.first(where: { $0.networkPrefixLength == ($0.address is IPv4Address ? 32 : 128) }) else { continue }
-            lines.append("peer=\(peer.publicKey.hexKey),\(host.address)")
-            lines += peer.dynamicIPs.map { "allow=\($0.stringRepresentation)" }
-        }
-        return lines.joined(separator: "\n")
     }
 
     func generateNetworkSettings() -> NEPacketTunnelNetworkSettings {
@@ -177,11 +162,8 @@ class PacketTunnelSettingsGenerator {
             }
         }
 
-        // The EVPN ranges always go into the tunnel, where packets without a peer are dropped.
-        let evpnRoutes = Set(tunnelConfiguration.peers.flatMap { $0.dynamicIPs })
-            .subtracting(tunnelConfiguration.peers.flatMap { $0.allowedIPs })
-        for allowedRanges in tunnelConfiguration.peers.map({ $0.allowedIPs }) + [Array(evpnRoutes)] {
-            for addressRange in allowedRanges {
+        for peer in tunnelConfiguration.peers {
+            for addressRange in peer.allowedIPs + peer.dynamicIPs {
                 if addressRange.address is IPv4Address {
                     ipv4IncludedRoutes.append(NEIPv4Route(destinationAddress: "\(addressRange.address)", subnetMask: "\(addressRange.subnetMask())"))
                 } else if addressRange.address is IPv6Address {

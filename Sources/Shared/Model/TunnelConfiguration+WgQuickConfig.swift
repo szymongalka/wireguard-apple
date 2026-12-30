@@ -154,8 +154,7 @@ extension TunnelConfiguration {
                 output.append("AllowedIPs = \(allowedIPsString)\n")
             }
             if !peer.dynamicIPs.isEmpty {
-                let dynamicIPsString = peer.dynamicIPs.map { $0.stringRepresentation }.joined(separator: ", ")
-                output.append("DynamicIPs = \(dynamicIPsString)\n")
+                output.append("DynamicIPs = \(peer.dynamicIPs.map { $0.stringRepresentation }.joined(separator: ", "))\n")
             }
             if let endpoint = peer.endpoint {
                 output.append("Endpoint = \(endpoint.stringRepresentation)\n")
@@ -238,15 +237,11 @@ extension TunnelConfiguration {
             }
             peer.allowedIPs = allowedIPs
         }
-        if let dynamicIPsString = attributes["dynamicips"] {
-            var dynamicIPs = [IPAddressRange]()
-            for dynamicIPString in dynamicIPsString.splitToArray(trimmingCharacters: .whitespacesAndNewlines) {
-                guard let dynamicIP = IPAddressRange(from: dynamicIPString) else {
-                    throw ParseError.peerHasInvalidAllowedIP(dynamicIPString)
-                }
-                dynamicIPs.append(dynamicIP)
+        for dynamicIPString in attributes["dynamicips"].splitToArray(trimmingCharacters: .whitespacesAndNewlines) {
+            guard let dynamicIP = IPAddressRange(from: dynamicIPString) else {
+                throw ParseError.peerHasInvalidAllowedIP(dynamicIPString)
             }
-            peer.dynamicIPs = dynamicIPs
+            peer.dynamicIPs.append(dynamicIP)
         }
         if let endpointString = attributes["endpoint"] {
             guard let endpoint = Endpoint(from: endpointString) else {

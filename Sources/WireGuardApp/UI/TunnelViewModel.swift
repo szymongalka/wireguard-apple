@@ -43,7 +43,6 @@ class TunnelViewModel {
         case endpoint
         case persistentKeepAlive
         case allowedIPs
-        case dynamicIPs
         case rxBytes
         case txBytes
         case lastHandshakeTime
@@ -57,7 +56,6 @@ class TunnelViewModel {
             case .endpoint: return tr("tunnelPeerEndpoint")
             case .persistentKeepAlive: return tr("tunnelPeerPersistentKeepalive")
             case .allowedIPs: return tr("tunnelPeerAllowedIPs")
-            case .dynamicIPs: return tr("Dynamic IPs") // the key doubles as the text for untranslated languages
             case .rxBytes: return tr("tunnelPeerRxBytes")
             case .txBytes: return tr("tunnelPeerTxBytes")
             case .lastHandshakeTime: return tr("tunnelPeerLastHandshakeTime")
@@ -255,6 +253,7 @@ class TunnelViewModel {
         var index: Int
         var scratchpad = [PeerField: String]()
         var fieldsWithError = Set<PeerField>()
+        private var dynamicIPs = [IPAddressRange]() // not in the form, kept when other fields are edited
         var validatedConfiguration: PeerConfiguration?
         var publicKey: PublicKey? {
             if let validatedConfiguration = validatedConfiguration {
@@ -301,6 +300,7 @@ class TunnelViewModel {
         func populateScratchpad() {
             guard let config = validatedConfiguration else { return }
             scratchpad = TunnelViewModel.PeerData.createScratchPad(from: config)
+            dynamicIPs = config.dynamicIPs
             updateExcludePrivateIPsFieldState()
         }
 
@@ -312,9 +312,6 @@ class TunnelViewModel {
             }
             if !config.allowedIPs.isEmpty {
                 scratchpad[.allowedIPs] = config.allowedIPs.map { $0.stringRepresentation }.joined(separator: ", ")
-            }
-            if !config.dynamicIPs.isEmpty {
-                scratchpad[.dynamicIPs] = config.dynamicIPs.map { $0.stringRepresentation }.joined(separator: ", ")
             }
             if let endpoint = config.endpoint {
                 scratchpad[.endpoint] = endpoint.stringRepresentation
@@ -348,6 +345,7 @@ class TunnelViewModel {
                 return .error(tr("alertInvalidPeerMessagePublicKeyInvalid"))
             }
             var config = PeerConfiguration(publicKey: publicKey)
+            config.dynamicIPs = dynamicIPs
             var errorMessages = [String]()
             if let preSharedKeyString = scratchpad[.preSharedKey] {
                 if let preSharedKey = PreSharedKey(base64Key: preSharedKeyString) {
@@ -368,18 +366,6 @@ class TunnelViewModel {
                     }
                 }
                 config.allowedIPs = allowedIPs
-            }
-            if let dynamicIPsString = scratchpad[.dynamicIPs] {
-                var dynamicIPs = [IPAddressRange]()
-                for dynamicIPString in dynamicIPsString.splitToArray(trimmingCharacters: .whitespacesAndNewlines) {
-                    if let dynamicIP = IPAddressRange(from: dynamicIPString) {
-                        dynamicIPs.append(dynamicIP)
-                    } else {
-                        fieldsWithError.insert(.dynamicIPs)
-                        errorMessages.append(tr("alertInvalidPeerMessageAllowedIPsInvalid"))
-                    }
-                }
-                config.dynamicIPs = dynamicIPs
             }
             if let endpointString = scratchpad[.endpoint] {
                 if let endpoint = Endpoint(from: endpointString) {

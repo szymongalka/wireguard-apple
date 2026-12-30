@@ -7,8 +7,7 @@ public struct PeerConfiguration {
     public var publicKey: PublicKey
     public var preSharedKey: PreSharedKey?
     public var allowedIPs = [IPAddressRange]()
-    /// Ranges in which this peer may announce its VMs over BGP EVPN. May overlap between peers.
-    public var dynamicIPs = [IPAddressRange]()
+    public var dynamicIPs = [IPAddressRange]() // may be announced over BGP EVPN, see EVPN.md
     public var endpoint: Endpoint?
     public var persistentKeepAlive: UInt16?
     public var rxBytes: UInt64?
@@ -25,9 +24,9 @@ extension PeerConfiguration: Equatable {
         return lhs.publicKey == rhs.publicKey &&
             lhs.preSharedKey == rhs.preSharedKey &&
             Set(lhs.allowedIPs) == Set(rhs.allowedIPs) &&
+            Set(lhs.dynamicIPs) == Set(rhs.dynamicIPs) &&
             lhs.endpoint == rhs.endpoint &&
-            lhs.persistentKeepAlive == rhs.persistentKeepAlive &&
-            Set(lhs.dynamicIPs) == Set(rhs.dynamicIPs)
+            lhs.persistentKeepAlive == rhs.persistentKeepAlive
     }
 }
 
@@ -38,7 +37,6 @@ extension PeerConfiguration: Hashable {
         hasher.combine(Set(allowedIPs))
         hasher.combine(endpoint)
         hasher.combine(persistentKeepAlive)
-        hasher.combine(Set(dynamicIPs))
 
     }
 }

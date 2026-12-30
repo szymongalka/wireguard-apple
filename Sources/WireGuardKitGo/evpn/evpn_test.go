@@ -8,19 +8,15 @@ import (
 	"testing"
 )
 
-func testSpeaker(t testing.TB) (*Speaker, *peer, *peer) {
-	s := &Speaker{fixed: map[netip.Prefix]bool{}, changed: make(chan struct{}, 1)}
-	for _, l := range []string{
-		"local=100.64.0.100", "static=100.64.0.1/32", "static=100.64.0.2/32", "static=10.10.0.53/32",
-		"peer=" + strings.Repeat("11", 32) + ",100.64.0.1", "allow=10.10.0.0/16", "allow=100.64.0.0/10",
-		"peer=" + strings.Repeat("22", 32) + ",100.64.0.2", "allow=10.10.5.0/24",
-	} {
-		k, v, _ := strings.Cut(l, "=")
-		if err := s.configure(k, v); err != nil {
-			t.Fatal(err)
-		}
+func testSpeaker(t testing.TB) (*speaker, *peer, *peer) {
+	conf := "private_key=00\nreplace_peers=true\npublic_key=11\ndynamic_ip=10.10.0.0/16\ndynamic_ip=100.64.0.0/10\n" +
+		"allowed_ip=100.64.0.1/32\npublic_key=22\ndynamic_ip=10.10.5.0/24\nallowed_ip=100.64.0.2/32\nallowed_ip=10.10.0.53/32\n" +
+		"public_key=33\nallowed_ip=10.20.0.0/16\n"
+	rest, peers, fixed, err := parseConfig(conf)
+	if err != nil || len(peers) != 2 || strings.Contains(rest, "dynamic") || strings.Count(rest, "\n") != 9 {
+		t.Fatal(rest, peers, err)
 	}
-	return s, s.peers[0], s.peers[1]
+	return &speaker{peers: peers, fixed: fixed, changed: make(chan struct{}, 1)}, peers[0], peers[1]
 }
 
 func TestImportPolicy(t *testing.T) {
@@ -36,7 +32,6 @@ func TestImportPolicy(t *testing.T) {
 		{p2, "10.10.0.11", false},   // outside this host's range
 		{p1, "8.8.8.8", false},      // outside every range
 		{p1, "10.10.0.53", false},   // pinned in AllowedIPs
-		{p1, "100.64.0.100", false}, // our own address
 		{p1, "100.64.0.2", false},   // another host's BGP address
 	} {
 		if got := s.permitted(x.p, netip.MustParseAddr(x.a)); got != x.want {
@@ -83,11 +78,6 @@ func TestUpdateAndMove(t *testing.T) {
 	must(s.update(p2, evpnUpdate("10.10.0.11", 9)))
 	if len(s.choose()) != 1 {
 		t.Fatal("used a route outside the peer's range")
-	}
-	// Routes confirmed by a current session beat leftovers, whatever their sequence.
-	p2.previous = map[string]route{"x": {vm, 50}}
-	if s.choose()[vm] != p1 {
-		t.Fatal("used an outdated route")
 	}
 }
 
