@@ -4,8 +4,8 @@ package evpn
 
 import (
 	"context"
+	"errors"
 	"net"
-	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -19,16 +19,13 @@ func dialThrough(name string) func(context.Context, string) (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		d := net.Dialer{Control: func(network, _ string, c syscall.RawConn) (err error) {
-			level, opt := unix.IPPROTO_IP, unix.IP_BOUND_IF
-			if strings.HasSuffix(network, "6") {
-				level, opt = unix.IPPROTO_IPV6, unix.IPV6_BOUND_IF
-			}
-			if cerr := c.Control(func(fd uintptr) { err = unix.SetsockoptInt(int(fd), level, opt, iface.Index) }); cerr != nil {
-				return cerr
-			}
-			return err
+		d := net.Dialer{Control: func(_, _ string, c syscall.RawConn) error {
+			var err error
+			cerr := c.Control(func(fd uintptr) {
+				err = unix.SetsockoptInt(int(fd), unix.IPPROTO_IP, unix.IP_BOUND_IF, iface.Index)
+			})
+			return errors.Join(cerr, err)
 		}}
-		return d.DialContext(ctx, "tcp", addr)
+		return d.DialContext(ctx, "tcp4", addr)
 	}
 }

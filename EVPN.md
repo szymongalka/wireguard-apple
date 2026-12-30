@@ -7,7 +7,7 @@ wtedy do jego `AllowedIPs`. Zakresy mogą się powtarzać między peerami.
 ```ini
 [Peer]
 PublicKey = ...
-AllowedIPs = 100.64.0.1/32     # pierwszy pojedynczy adres to adres BGP hosta
+AllowedIPs = 100.64.0.1/32     # pierwszy pojedynczy adres IPv4 to adres BGP hosta
 DynamicIPs = 10.10.0.0/16
 Endpoint = waw.example.com:51820
 ```
